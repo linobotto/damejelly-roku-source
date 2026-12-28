@@ -1,0 +1,49 @@
+import "pkg:/source/utils/catalogRetry.bs"
+
+sub init()
+    for each id in ["art", "progress", "badge", "count", "caption", "year"]
+        m[id] = m.top.findNode(id)
+    end for
+    watchCatalogImage(m.art)
+    m.caption.font.size = 26
+    m.year.font.size = 22
+    m.count.font.size = 24
+    m.badge.visible = false
+    m.progress.width = 0
+end sub
+
+sub renderCard()
+    if m.bound <> invalid then m.bound.unobserveFieldScoped("json")
+    item = m.top.itemContent
+    m.bound = item
+    if item = invalid
+        clearCard()
+        return
+    end if
+    item.observeFieldScoped("json", "refreshCard")
+    applyCard(item)
+end sub
+
+sub refreshCard()
+    if m.bound = invalid then return
+    applyCard(m.bound)
+end sub
+
+sub clearCard()
+    setCatalogImage("")
+    m.caption.text = ""
+    m.year.text = ""
+    m.count.text = ""
+    m.badge.visible = false
+    m.progress.width = 0
+end sub
+
+sub applyCard(item as object)
+    setCatalogImage(item.cardImage)
+    if m.caption.text <> item.title then m.caption.text = item.title
+    if m.year.text <> item.cardYear then m.year.text = item.cardYear
+    if m.count.text <> item.cardBadge then m.count.text = item.cardBadge
+    showBadge = item.cardBadge <> ""
+    if m.badge.visible <> showBadge then m.badge.visible = showBadge
+    if m.progress.width <> item.cardProgress then m.progress.width = item.cardProgress
+end sub

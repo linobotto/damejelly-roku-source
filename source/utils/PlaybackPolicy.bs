@@ -1,0 +1,29 @@
+function isHdHighAvc(stream as object) as boolean
+    if stream.Codec <> "h264" or stream.Profile <> "High" or stream.BitDepth <> 8 then return false
+    return (stream.Width ?? 9999) <= 1920 and (stream.Height ?? 9999) <= 1080
+end function
+
+function tryAvcLevel(stream as object) as boolean
+    return isHdHighAvc(stream) and (stream.Level = 50 or stream.Level = 51)
+end function
+
+' VideoCodec in a Jellyfin HLS URL lists candidates, not the encoder in use.
+function playbackStep(direct as boolean, reasons as string, minimum as integer) as integer
+    if direct and minimum = 1 then return 1
+    stepNumber = 2
+    for each reason in reasons.split(",")
+        if reason.startsWith("Audio")
+            stepNumber = 3
+        else if reason <> "" and reason <> "ContainerNotSupported" and reason <> "DirectPlayError"
+            return 4
+        end if
+    end for
+    if minimum > stepNumber then return minimum
+    return stepNumber
+end function
+
+' Static AVC Matroska streams can restart at zero after a seek on the 3810X.
+function preferSeekableRemux(container as string, videoCodec as string, audioCodec as string) as boolean
+    if container <> "mkv" or videoCodec <> "h264" then return false
+    return audioCodec = "ac3" or audioCodec = "eac3" or audioCodec = "aac"
+end function

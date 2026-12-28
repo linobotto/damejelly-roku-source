@@ -1,0 +1,15 @@
+' Keep markup and long overviews out of the JSON copied by RowList cells.
+function cleanHomeSummary(value as dynamic) as string
+    if value = invalid or value = "" then return ""
+    if m.summaryTags = invalid
+        m.summaryTags = CreateObject("roRegex", "<[^>]*>|<[^>]*$", "i")
+        m.summaryEntities = CreateObject("roRegex", "&(#[0-9]+|#x[0-9a-f]+|[a-z][a-z0-9]+);", "i")
+        m.summarySpaces = CreateObject("roRegex", "\s+", "")
+    end if
+    plain = value.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+    plain = m.summaryTags.replaceAll(plain, " ")
+    plain = plain.replace("&quot;", chr(34)).replace("&apos;", "'").replace("&#39;", "'")
+    plain = plain.replace("&aacute;", "á").replace("&eacute;", "é").replace("&iacute;", "í").replace("&oacute;", "ó").replace("&uacute;", "ú").replace("&ntilde;", "ñ")
+    plain = m.summaryEntities.replaceAll(plain, " ")
+    return left(m.summarySpaces.replaceAll(plain, " ").trim(), 400)
+end function

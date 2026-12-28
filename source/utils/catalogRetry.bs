@@ -1,0 +1,56 @@
+' One poster per component. Keep retry state local to each recycled cell.
+sub watchCatalogImage(poster as object)
+    m.retryImage = poster
+    m.retryUrl = ""
+    m.retryCount = 0
+    poster.observeFieldScoped("loadStatus", "catalogImageStatus")
+end sub
+
+sub setCatalogImage(url as string)
+    if url <> m.retryUrl
+        if m.retryTimer <> invalid then m.retryTimer.control = "stop"
+        m.retryUrl = url
+        m.retryCount = 0
+    end if
+    if m.retryImage.uri <> url
+        m.retryImage.uri = url
+    else if m.retryImage.loadStatus = "failed"
+        catalogImageStatus()
+    end if
+end sub
+
+sub catalogImageStatus()
+    if m.retryImage.loadStatus = "ready" and m.showing = true
+        if not m.compact then m.fade.control = "start"
+        return
+    end if
+    if m.retryImage.loadStatus <> "failed" or m.retryCount >= 2 then return
+    if m.retryUrl = "" or m.retryImage.uri <> m.retryUrl then return
+    if m.retryTimer = invalid
+        m.retryTimer = m.top.createChild("Timer")
+        m.retryTimer.observeFieldScoped("fire", "retryCatalogImage")
+    end if
+    m.retryTimer.duration = m.retryCount = 0 ? 1.2 : 3.0
+    m.retryTimer.control = "start"
+end sub
+
+sub retryCatalogImage()
+    if m.retryImage.loadStatus <> "failed" or m.retryImage.uri <> m.retryUrl then return
+    if m.retryUrl = "" or m.retryCount >= 2 then return
+    if m.showing <> invalid
+        if not m.showing or m.awaitingFeature = true then return
+    else
+        if m.bound = invalid or m.bound.cardImage <> m.retryUrl then return
+        rect = m.retryImage.sceneBoundingRect()
+        if rect = invalid then return
+        if rect.y >= 1080 or rect.y + rect.height <= 0 or rect.x >= 1920 or rect.x + rect.width <= 0 then return
+        node = m.top
+        while node <> invalid
+            if node.visible = false then return
+            node = node.getParent()
+        end while
+    end if
+    m.retryCount++
+    m.retryImage.uri = ""
+    m.retryImage.uri = m.retryUrl
+end sub

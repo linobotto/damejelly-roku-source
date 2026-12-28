@@ -1,0 +1,142 @@
+import "pkg:/source/api/Image.bs"
+
+sub initHeader(header as object, observeBackdrop = true as boolean)
+    m.header = header
+    for each id in ["bar", "tabs", "clock", "minute", "hero", "actions", "playFill", "playLabel", "infoFill", "infoIcon", "infoLabel", "settle", "gradient", "backdrop", "fade", "logo", "headline", "summary", "facts"]
+        m[id] = m.header.findNode(id)
+    end for
+    m.compact = false
+    m.summary.font.size = 28
+    m.headline.font.size = 60
+    m.playLabel.font.size = 26
+    m.infoLabel.font.size = 26
+    m.tab = 1
+    m.action = 0
+    m.minute.observeField("fire", "updateClock")
+    m.settle.observeField("fire", "showFeature")
+    if observeBackdrop then m.backdrop.observeField("loadStatus", "backgroundLoaded")
+    m.logo.observeField("loadStatus", "logoLoaded")
+    paintControls()
+end sub
+
+sub updateClock()
+    now = CreateObject("roDateTime")
+    now.toLocalTime()
+    m.clock.text = now.getHours().toStr() + ":" + right("0" + now.getMinutes().toStr(), 2)
+end sub
+
+sub buildHeader(libraries as object, selectedId as string)
+    m.entries = []
+    m.tabWidth = 0
+    addTab(m.global.session.user.name, "profile")
+    addTab("Inicio", "home")
+    m.activeTab = 1
+    for each library in libraries
+        if selectedId <> "" and library.id = selectedId
+            m.activeTab = m.entries.count()
+            m.tab = m.activeTab
+        end if
+        addTab(library.name, "library", library)
+    end for
+    addFixedIcon("search", "search-light", 1400)
+    addFixedIcon("settings", "settings", 1490)
+    paintControls()
+end sub
+
+sub addFixedIcon(kind as string, asset as string, x as integer)
+    fill = m.bar.createChild("Poster")
+    fill.uri = "pkg:/images/home-pill160.png"
+    fill.translation = [x, 0]
+    fill.width = 80
+    fill.height = 80
+    fill.loadDisplayMode = "scaleToFill"
+    icon = m.bar.createChild("Poster")
+    icon.uri = "pkg:/images/icons/" + asset + ".png"
+    icon.translation = [x + 20, 20]
+    icon.width = 40
+    icon.height = 40
+    m.entries.push({fill: fill, icon: icon, kind: kind})
+end sub
+
+sub addTab(title as string, kind as string, library = invalid as dynamic)
+    fill = m.tabs.createChild("Poster")
+    fill.uri = "pkg:/images/home-pill160.png"
+    fill.translation = [m.tabWidth, 0]
+    fill.height = 80
+    fill.loadDisplayMode = "scaleToFill"
+    label = m.tabs.createChild("Label")
+    label.font = "font:SmallBoldSystemFont"
+    label.font.size = 26
+    label.text = title
+    label.height = 80
+    label.vertAlign = "center"
+    inset = 16
+    if kind = "profile"
+        icon = m.tabs.createChild("Poster")
+        icon.uri = "pkg:/images/baseline_person_white_48dp.png"
+        icon.translation = [m.tabWidth + 16, 20]
+        icon.width = 40
+        icon.height = 40
+        inset = 62
+    end if
+    label.translation = [m.tabWidth + inset, 0]
+    if label.boundingRect().width > 255 then label.width = 255
+    fill.width = label.boundingRect().width + inset + 16
+    m.entries.push({fill: fill, label: label, kind: kind, library: library})
+    m.tabWidth += fill.width + 4
+end sub
+
+sub paintControls()
+    playFocus = m.zone = "actions" and m.action = 0
+    infoFocus = m.zone = "actions" and m.action = 1
+    m.playFill.blendColor = playFocus ? "0xFF951FFF" : "0xFFFFFFEF"
+    m.infoFill.blendColor = infoFocus ? "0xFF951FFF" : "0x15110EBB"
+    m.infoLabel.color = infoFocus ? "0x15110EFF" : "0xFFFFFFFF"
+    m.infoIcon.blendColor = m.infoLabel.color
+    if m.entries = invalid then return
+    for i = 0 to m.entries.count() - 1
+        entry = m.entries[i]
+        active = m.zone = "bar" and i = m.tab
+        entry.fill.visible = active or i = m.activeTab
+        entry.fill.blendColor = active ? "0xFF951FFF" : "0xFFFFFF38"
+        tint = active ? "0x15110EFF" : "0xFFFFFFFF"
+        if entry.icon <> invalid
+            entry.icon.blendColor = tint
+        else
+            entry.label.color = tint
+        end if
+    end for
+    if m.entries[m.tab].icon <> invalid then return
+    fill = m.entries[m.tab].fill
+    offset = m.tabs.translation[0]
+    if fill.translation[0] + offset < 0 then offset = -fill.translation[0]
+    if fill.translation[0] + fill.width + offset > 1384 then offset = 1384 - fill.translation[0] - fill.width
+    m.tabs.translation = [offset, 0]
+end sub
+
+function featureFacts(data as object) as string
+    parts = []
+    if data.ParentIndexNumber <> invalid and data.IndexNumber <> invalid
+        parts.push("T" + data.ParentIndexNumber.toStr() + " E" + data.IndexNumber.toStr())
+    end if
+    if data.ProductionYear <> invalid then parts.push(data.ProductionYear.toStr())
+    if data.RunTimeTicks <> invalid and data.RunTimeTicks > 0
+        parts.push(int(data.RunTimeTicks / 600000000).toStr() + " min")
+    end if
+    if data.CommunityRating <> invalid then parts.push("★ " + data.CommunityRating.toStr())
+    return parts.join("  ·  ")
+end function
+
+sub logoLoaded()
+    m.logo.visible = m.logo.uri <> "" and m.logo.loadStatus = "ready"
+    m.headline.visible = not m.logo.visible
+end sub
+
+sub backgroundLoaded()
+    if m.backdrop.loadStatus = "ready" and m.showing and not m.compact
+        m.fade.control = "start"
+    else if m.backdrop.loadStatus = "failed" and m.feature <> invalid and m.showing
+        fallback = FirstItemImageURL(m.feature.json, [ImageType.THUMB, ImageType.PRIMARY], {maxWidth: 1280, maxHeight: 720, format: "Jpg", quality: 82})
+        if fallback <> m.backdrop.uri then m.backdrop.uri = fallback
+    end if
+end sub

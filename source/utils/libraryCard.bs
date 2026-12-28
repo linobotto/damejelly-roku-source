@@ -1,0 +1,16 @@
+function cardStatus(data as object) as object
+    user = data.UserData ?? {}
+    remaining = user.UnplayedItemCount ?? 0
+    badge = ""
+    if user.Played = true
+        badge = "✓"
+    else if remaining > 0
+        badge = remaining.toStr()
+    end if
+    percent = user.PlayedPercentage ?? 0
+    if (user.PlaybackPositionTicks ?? 0) > 0 and (data.RunTimeTicks ?? 0) > 0
+        percent = 100.0 * user.PlaybackPositionTicks / data.RunTimeTicks
+    end if
+    if percent < 0 or percent >= 100 or user.Played = true then percent = 0
+    return {cardBadge: badge, cardProgress: int(416 * percent / 100)}
+end function

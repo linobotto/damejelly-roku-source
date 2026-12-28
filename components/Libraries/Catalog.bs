@@ -1,0 +1,631 @@
+import "pkg:/source/utils/catalogRetry.bs"
+import "pkg:/source/enums/ItemType.bs"
+import "pkg:/source/utils/dashboard.bs"
+import "pkg:/source/utils/libraryCard.bs"
+import "pkg:/source/enums/KeyCode.bs"
+import "pkg:/source/enums/SearchButtonState.bs"
+import "pkg:/source/enums/TaskControl.bs"
+
+' Only normalize the request. Other clients may still use the saved view.
+sub validateCardSettings(options as object)
+    validSort = false
+    for each choice in options.sort
+        if isStringEqual(choice.name, m.sortField) then validSort = true
+    end for
+    if not validSort
+        m.sortField = "SortName"
+        m.sortAscending = true
+    end if
+
+    for each choice in options.filter
+        if isStringEqual(choice.name, m.filter)
+            m.filterOptions = {}
+            return
+        end if
+    end for
+    if inArray(["Features", "Genres", "OfficialRatings", "Years", "Tags"], m.filter)
+        if type(m.filterOptions) = "roAssociativeArray"
+            if m.filterOptions.count() = 1 and isValidAndNotEmpty(m.filterOptions[m.filter]) then return
+        end if
+    end if
+    m.filter = "All"
+    m.filterOptions = {}
+end sub
+
+sub configureCatalog()
+    if not m.cards then return
+
+    if m.header = invalid
+        header = m.top.findNode("catalogBackground").createChild("DashboardHeader")
+        initHeader(header, false)
+        watchCatalogImage(m.backdrop)
+        m.options.catalog = true
+        home = m.global.sceneManager.callFunc("dashboardHome", false)
+        libraries = [m.top.parentItem]
+        if home <> invalid
+            cached = home.findNode("homeRows").libraries
+            if cached <> invalid and cached.count() > 0 then libraries = cached
+        end if
+        m.originId = m.top.parentItem.id
+        if isStringEqual(m.top.parentItem.type, ItemType.BOXSET)
+            m.originId = chainLookupReturn(m.top.parentItem.json, "passedData.libraryID", m.top.parentItem.parentFolder)
+            if not isValidAndNotEmpty(m.originId)
+                for each library in libraries
+                    if isStringEqual(library.collectionType, "boxsets") then m.originId = library.id
+                end for
+            end if
+        end if
+        buildHeader(libraries, m.originId ?? m.top.parentItem.id)
+        m.rowTimer = m.top.createChild("Timer")
+        m.rowTimer.duration = 0.03
+        m.rowTimer.observeFieldScoped("fire", "fillCatalogChunk")
+        m.pageCheck = m.top.createChild("Timer")
+        m.pageCheck.duration = 0.05
+        m.pageCheck.observeFieldScoped("fire", "prefetchCards")
+        m.hero.translation = [96, 148]
+        m.logo.width = 400
+        m.logo.height = 152
+        m.headline.height = 152
+        m.headline.font.size = 52
+        m.facts.translation = [0, 158]
+        m.summary.translation = [0, 198]
+        m.actions.translation = [0, 292]
+        m.tools = m.top.findNode("tools")
+        m.position = m.top.findNode("position")
+        m.position.font.size = 26
+        m.toolFills = []
+        m.buttons = ["sortButton", "sortOrderButton", "filterButton", "voiceBox"]
+        labels = ["A-Z", "↑↓", "filter", "search-light"]
+        for i = 0 to labels.count() - 1
+            fill = m.tools.createChild("Poster")
+            fill.uri = "pkg:/images/home-pill160.png"
+            fill.width = 66
+            fill.height = 66
+            fill.translation = [i * 72, 7]
+            fill.loadDisplayMode = "scaleToFill"
+            m.toolFills.push(fill)
+            if i < 2
+                glyph = fill.createChild("Label")
+                glyph.font = "font:SmallBoldSystemFont"
+                glyph.font.size = 26
+                glyph.width = 66
+                glyph.height = 66
+                glyph.vertAlign = "center"
+                glyph.horizAlign = "center"
+                glyph.text = labels[i]
+            else
+                glyph = fill.createChild("Poster")
+                glyph.width = 36
+                glyph.height = 36
+                glyph.translation = [15, 15]
+                glyph.uri = "pkg:/images/icons/" + labels[i] + ".png"
+            end if
+        end for
+    end if
+
+    m.global.sceneManager.unobserveFieldScoped("returnData")
+    m.dropdownOptionGroup@.unfocusAllButtons(invalid)
+    m.header.visible = true
+    if m.showing
+        updateClock()
+        m.minute.control = "start"
+    end if
+    m.infoGroup.visible = false
+    m.selectedItemName.visible = false
+    m.selectedItemOverview.visible = false
+    m.top.unobserveFieldScoped("alphaActive")
+    m.top.observeFieldScoped("alphaActive", "showAlphabet")
+    showAlphabet()
+    m.dropdownOptionGroup.visible = false
+    m.chipsRow.visible = false
+    m.dropdownOptionGroup.translation = [100, 300]
+    m.chipsRow.translation = [100, 440]
+    m.itemGrid.vertFocusAnimationStyle = "fixedFocus"
+    m.itemGrid.itemComponentName = "LibraryCard"
+    m.itemGrid.numColumns = 4
+    m.itemGrid.itemSpacing = [20, 16]
+    m.itemGrid.itemSize = [416, 304]
+    m.itemGrid.rowHeights = [304]
+    m.itemGrid.numRows = 3
+    m.itemGrid.opacity = 1
+    m.genreList.opacity = 0
+    m.action = 0
+    m.tab = m.activeTab
+    m.zone = "grid"
+    m.position.visible = true
+    m.position.text = "0 | 0"
+    m.rowTimer.control = "stop"
+    m.cardBatch = invalid
+    m.batchOrder = invalid
+    m.batchCursor = 0
+    m.batchStart = 0
+    m.pageCheck.control = "stop"
+    m.retryDelay = 0
+    m.total = 0
+    m.loadedItems = 0
+    m.loadedPages = {}
+    m.catalogReady = false
+    m.pageStart = 0
+    m.pageSize = m.loadItemsTask.limit
+    if m.pageSize <= 0 then m.pageSize = 60
+    m.catalogGen = (m.catalogGen ?? 0) + 1
+    m.loadItemsTask.requestGen = m.catalogGen
+    m.loadItemsTask.buildTree = true
+    m.pendingPage = true
+    m.settle.control = "stop"
+    m.feature = invalid
+    setCatalogImage("")
+    layoutCatalog(false)
+    paintCatalog()
+end sub
+
+sub showAlphabet()
+    m.alpha.opacity = m.top.alphaActive ? 1 : 0
+    m.librarySettings.opacity = m.alpha.opacity
+end sub
+
+sub layoutCatalog(compact as boolean)
+    m.compact = compact
+    m.gradient.visible = not compact
+    m.fade.control = "stop"
+    m.backdrop.opacity = 1
+    m.backdrop.blendColor = compact ? "0x413D39FF" : "0xFFFFFFFF"
+    m.hero.visible = not compact and m.feature <> invalid
+    m.tools.visible = not compact
+    m.position.translation = compact ? [1650, 124] : [1650, 440]
+    m.itemGrid.translation = compact ? [96, 206] : [96, 552]
+end sub
+
+function cardHasData(item as dynamic) as boolean
+    return item <> invalid and item.json <> invalid and item.id <> ""
+end function
+
+function isPageLoaded(pageIndex as integer) as boolean
+    return m.loadedPages[pageIndex.toStr()] = true
+end function
+
+sub markLoadedPages(startIndex as integer, count as integer)
+    if m.total <= 0 or count <= 0 then return
+    pageSize = m.pageSize
+    firstPage = int(startIndex / pageSize)
+    endExclusive = startIndex + count
+    if endExclusive > m.total then endExclusive = m.total
+    lastPage = int((endExclusive - 1) / pageSize)
+    for p = firstPage to lastPage
+        pageEnd = (p + 1) * pageSize
+        if pageEnd > m.total then pageEnd = m.total
+        if startIndex <= p * pageSize and endExclusive >= pageEnd
+            m.loadedPages[p.toStr()] = true
+        end if
+    end for
+end sub
+
+function nextCatalogPage(index as integer) as integer
+    if not m.catalogReady or m.total <= 0 then return -1
+    if index < 0 then index = 0
+    if index >= m.total then index = m.total - 1
+    pageSize = m.pageSize
+    lastPage = int((m.total - 1) / pageSize)
+    focusPage = int(index / pageSize)
+    if not isPageLoaded(focusPage) then return focusPage
+
+    offset = index mod pageSize
+    if offset < 12
+        if focusPage > 0 and not isPageLoaded(focusPage - 1) then return focusPage - 1
+        if focusPage < lastPage and not isPageLoaded(focusPage + 1) then return focusPage + 1
+    else
+        if focusPage < lastPage and not isPageLoaded(focusPage + 1) then return focusPage + 1
+        if focusPage > 0 and not isPageLoaded(focusPage - 1) then return focusPage - 1
+    end if
+
+    maxAhead = focusPage + 5
+    if maxAhead > lastPage then maxAhead = lastPage
+    for p = focusPage + 2 to maxAhead
+        if not isPageLoaded(p) then return p
+    end for
+    return -1
+end function
+
+function buildBatchOrder(startIndex as integer, count as integer, focusIndex as integer) as object
+    numChunks = int((count + 3) / 4)
+    if numChunks <= 0 then return []
+    rel = focusIndex - startIndex
+    if rel < 0
+        pivot = 0
+    else if rel >= count
+        pivot = numChunks - 1
+    else
+        pivot = int(rel / 4)
+    end if
+    order = [pivot]
+    for d = 1 to numChunks - 1
+        if pivot + d < numChunks then order.push(pivot + d)
+        if pivot - d >= 0 then order.push(pivot - d)
+    end for
+    return order
+end function
+
+sub resizeCatalog(newTotal as integer)
+    if newTotal < 0 then newTotal = 0
+    current = m.data.getChildCount()
+    if newTotal = current and newTotal = m.total then return
+    if newTotal < current
+        focused = m.itemGrid.itemFocused
+        removedLoaded = 0
+        for i = newTotal to current - 1
+            if cardHasData(m.data.getChild(i)) then removedLoaded++
+        end for
+        m.data.removeChildrenIndex(current - newTotal, newTotal)
+        m.total = newTotal
+        m.loadedItems -= removedLoaded
+        if m.loadedItems < 0 then m.loadedItems = 0
+        for each key in m.loadedPages.keys()
+            if key.toInt() * m.pageSize >= m.total then m.loadedPages.delete(key)
+        end for
+        if m.total = 0
+            m.loadedItems = 0
+            m.feature = invalid
+            m.hero.visible = false
+            m.position.text = "0 | 0"
+            m.emptyText.text = "No se encontraron títulos. Revisa la búsqueda y los filtros."
+            m.emptyText.visible = true
+            m.dropdownOptionGroup.canExitDown = false
+            if m.showing and not m.top.alphaActive then catalogFocus("bar")
+        else
+            if focused >= m.total then m.itemGrid.jumpToItem = m.total - 1
+            if m.showing then focusCard()
+        end if
+    else if newTotal > current
+        m.data.createChildren(newTotal - current, "CatalogItem")
+        m.total = newTotal
+        if current > 0 and (current mod m.pageSize) <> 0
+            oldLastPage = int((current - 1) / m.pageSize)
+            m.loadedPages.delete(oldLastPage.toStr())
+        end if
+        if m.showing then focusCard()
+    end if
+end sub
+
+sub appendCards(items as dynamic)
+    if items = invalid then return
+    if type(items) = "roSGNode"
+        if m.catalogReady then return
+        if m.loadItemsTask.resultGen <> m.catalogGen
+            if m.showing and not m.pendingPage
+                m.pageCheck.duration = 0.05
+                m.pageCheck.control = "start"
+            end if
+            return
+        end if
+        m.pageStart = m.loadItemsTask.resultStart
+        m.retryDelay = 0
+        stopLoadingSpinner()
+        m.emptyText.visible = false
+        m.data = items
+        m.itemGrid.content = m.data
+        m.total = m.data.getChildCount()
+        m.loadedItems = m.loadItemsTask.resultFilled
+        m.catalogReady = true
+        markLoadedPages(m.pageStart, m.loadedItems)
+        m.dropdownOptionGroup.canExitDown = true
+        m.itemGrid.jumpToItem = 0
+        if m.showing
+            if not m.top.alphaActive and not m.options.visible then catalogFocus("grid")
+            focusCard()
+        end if
+        m.pendingPage = false
+        if m.showing and nextCatalogPage(m.itemGrid.itemFocused) >= 0
+            m.pageCheck.duration = 0.08
+            m.pageCheck.control = "start"
+        end if
+        return
+    end if
+
+    if type(items) <> "roAssociativeArray" then return
+    if items.gen <> m.catalogGen
+        if m.showing and not m.pendingPage
+            m.pageCheck.duration = 0.05
+            m.pageCheck.control = "start"
+        end if
+        return
+    end if
+    m.pageStart = items.start
+    initial = not m.catalogReady
+    if items.failed = true
+        m.pendingPage = false
+        if m.retryDelay = 0
+            m.retryDelay = 1
+        else if m.retryDelay < 16
+            m.retryDelay *= 2
+        end if
+        if initial
+            stopLoadingSpinner()
+            m.emptyText.text = "No se pudo cargar la biblioteca. Reintentando…"
+            m.emptyText.visible = true
+            if m.showing and not m.top.alphaActive then catalogFocus("bar")
+        end if
+        if m.showing
+            m.pageCheck.duration = m.retryDelay
+            m.pageCheck.control = "start"
+        end if
+        return
+    end if
+
+    m.retryDelay = 0
+    batch = items.items
+    if initial
+        stopLoadingSpinner()
+        m.total = 0
+        m.loadedItems = 0
+        m.catalogReady = true
+        m.pendingPage = false
+        m.emptyText.text = "No se encontraron títulos. Revisa la búsqueda y los filtros."
+        m.emptyText.visible = true
+        m.dropdownOptionGroup.canExitDown = false
+        if m.showing and not m.top.alphaActive then catalogFocus("bar")
+        return
+    end if
+
+    effectiveTotal = items.total
+    if effectiveTotal = invalid or effectiveTotal < 0 then effectiveTotal = m.total
+    count = batch.count()
+    if count > 0 and items.start + count > effectiveTotal
+        effectiveTotal = items.start + count
+    else if count < m.pageSize and items.start + count < effectiveTotal
+        effectiveTotal = items.start + count
+    end if
+    resizeCatalog(effectiveTotal)
+
+    if count = 0 or items.start >= m.total
+        m.pendingPage = false
+        if m.showing and nextCatalogPage(m.itemGrid.itemFocused) >= 0
+            m.pageCheck.duration = 0.08
+            m.pageCheck.control = "start"
+        end if
+        return
+    end if
+
+    m.cardBatch = batch
+    m.batchStart = items.start
+    m.batchOrder = buildBatchOrder(m.batchStart, count, m.itemGrid.itemFocused)
+    m.batchCursor = 0
+    if m.showing then fillCatalogChunk()
+end sub
+
+' Populate existing placeholder nodes in small chunks without altering child count.
+sub fillCatalogChunk()
+    if not m.showing or m.cardBatch = invalid then return
+    chunk = m.batchOrder[m.batchCursor]
+    m.batchCursor++
+    first = chunk * 4
+    last = first + 3
+    if last >= m.cardBatch.count() then last = m.cardBatch.count() - 1
+    focused = m.itemGrid.itemFocused
+    touchedFocus = false
+    for i = first to last
+        slot = m.batchStart + i
+        if slot >= m.total then exit for
+        node = m.data.getChild(slot)
+        if node <> invalid
+            wasEmpty = not cardHasData(node)
+            node.setFields(m.cardBatch[i])
+            if wasEmpty then m.loadedItems++
+            if slot = focused then touchedFocus = true
+        end if
+    end for
+    if touchedFocus then focusCard()
+    if m.batchCursor < m.batchOrder.count()
+        m.rowTimer.duration = m.awaitingFeature = true ? 0.05 : 0.03
+        m.rowTimer.control = "start"
+        return
+    end if
+
+    markLoadedPages(m.batchStart, m.cardBatch.count())
+    m.cardBatch = invalid
+    m.batchOrder = invalid
+    m.batchCursor = 0
+    m.pendingPage = false
+    if nextCatalogPage(m.itemGrid.itemFocused) >= 0
+        m.pageCheck.duration = 0.08
+        m.pageCheck.control = "start"
+    end if
+end sub
+
+sub prefetchCards()
+    if not m.showing or m.pendingPage then return
+    targetStart = 0
+    buildTree = not m.catalogReady
+    if m.catalogReady
+        targetPage = nextCatalogPage(m.itemGrid.itemFocused)
+        if targetPage < 0
+            m.retryDelay = 0
+            return
+        end if
+        targetStart = targetPage * m.pageSize
+    end if
+    m.pageCheck.duration = 0.05
+    ' Content may be published before the Task has fully stopped.
+    if isStringEqual(m.loadItemsTask.state, TaskControl.RUN)
+        m.pageCheck.control = "start"
+        return
+    end if
+    m.pendingPage = true
+    m.loadItemsTask.requestGen = m.catalogGen
+    m.loadItemsTask.buildTree = buildTree
+    m.loadItemsTask.startIndex = targetStart
+    m.loadItemsTask.control = TaskControl.RUN
+end sub
+
+sub focusCard()
+    if not m.showing or m.total = 0 then return
+    index = m.itemGrid.itemFocused
+    if index < 0 or index >= m.total then return
+    if not m.pendingPage and m.retryDelay = 0 and nextCatalogPage(index) >= 0 then prefetchCards()
+    m.position.text = (index + 1).toStr() + " | " + m.total.toStr()
+    compact = index >= 4
+    if compact <> m.compact then layoutCatalog(compact)
+    m.settle.control = "stop"
+    item = m.data.getChild(index)
+    if not compact
+        if cardHasData(item)
+            data = item.json
+            m.feature = item
+            m.headline.text = item.title
+            m.logo.visible = false
+            m.headline.visible = true
+            m.facts.text = featureFacts(data)
+            m.summary.text = item.cardSummary
+            m.playLabel.text = chainLookupReturn(data, "UserData.PlaybackPositionTicks", 0) > 0 ? "Continuar" : "Reproducir"
+            m.hero.visible = not m.dropdownOptionGroup.visible
+        else
+            m.feature = invalid
+            m.hero.visible = false
+        end if
+    end if
+    m.awaitingFeature = cardHasData(item)
+    if m.awaitingFeature then m.settle.control = "start"
+end sub
+
+sub showFeature()
+    if not m.cards or not m.showing then return
+    item = getItemFocused()
+    if not cardHasData(item)
+        m.awaitingFeature = false
+        return
+    end if
+    m.awaitingFeature = false
+    m.feature = item
+    data = item.json
+    url = FirstItemImageURL(data, [ImageType.BACKDROP, ImageType.THUMB, ImageType.PRIMARY], {maxWidth: 1280, maxHeight: 720, format: "Jpg", quality: 82})
+    setCatalogImage(url)
+    if m.compact then return
+    logo = ItemImageURL(data, ImageType.LOGO, {maxWidth: 400, maxHeight: 152})
+    if m.logo.uri <> logo then m.logo.uri = logo
+    logoLoaded()
+end sub
+
+sub paintCatalog()
+    paintControls()
+    for i = 0 to m.toolFills.count() - 1
+        active = m.zone = "actions" and m.action = i + 2
+        m.toolFills[i].blendColor = active ? "0xFF951FFF" : "0x15110ECC"
+    end for
+end sub
+
+sub catalogFocus(zone as string)
+    m.zone = zone
+    target = m.itemGrid
+    if zone = "actions"
+        target = m.actions
+        if m.total = 0
+            target = m.tools
+            if m.action < 2 then m.action = 2
+        end if
+    else if zone = "bar"
+        target = m.bar
+    end if
+    target.setFocus(true)
+    m.top.lastFocus = target
+    paintCatalog()
+end sub
+
+sub cancelCatalogMenu()
+    m.global.sceneManager.unobserveFieldScoped("returnData")
+    m.dropdownOptionGroup@.unfocusAllButtons(invalid)
+    closeCatalogMenu()
+    catalogFocus("actions")
+end sub
+
+sub closeCatalogMenu()
+    m.dropdownOptionGroup.visible = false
+    m.chipsRow.visible = false
+    m.tools.visible = not m.compact
+    m.position.visible = true
+    m.hero.visible = not m.compact and m.feature <> invalid
+end sub
+
+sub openCatalogMenu()
+    m.dropdownOptionGroup.visible = true
+    m.chipsRow.visible = true
+    m.hero.visible = false
+    m.tools.visible = false
+    m.position.visible = false
+    m.global.sceneManager.observeFieldScoped("returnData", "onReturnData")
+    button = m.buttons[m.action - 2]
+    m.dropdownOptionGroup@.setFocus(button, true)
+    if button = "voiceBox" then m.dropdownOptionGroup@.setSearchBackground(SearchButtonState.ACTIVE)
+    if m.options.options <> invalid then m.dropdownOptionGroup.callFunc("activateFocused")
+end sub
+
+sub openHeaderTab()
+    entry = m.entries[m.tab]
+    if m.tab = m.activeTab
+        catalogFocus("actions")
+        return
+    end if
+    home = m.global.sceneManager.callFunc("dashboardHome", true)
+    if home = invalid then return
+    if entry.kind = "library"
+        home.selectedItem = entry.library
+        home.selectedItem = invalid
+    else if entry.kind = "profile"
+        panel = home.findNode("options")
+        panel.visible = true
+        panel.findNode("panelList").setFocus(true)
+    else if entry.kind <> "home"
+        home.getScene().jumpTo = {selectionType: entry.kind}
+    end if
+end sub
+
+function catalogKey(key as string) as boolean
+    if m.dropdownOptionGroup.isInFocusChain()
+        if key = KeyCode.BACK or key = KeyCode.UP
+            cancelCatalogMenu()
+            return true
+        end if
+        return false
+    end if
+    if m.itemGrid.isInFocusChain()
+        if key <> KeyCode.UP then return false
+        if m.compact then return true
+        m.action = 0
+        catalogFocus("actions")
+        return true
+    end if
+    if m.bar.hasFocus()
+        if key = KeyCode.LEFT and m.tab > 0 then m.tab--
+        if key = KeyCode.RIGHT and m.tab < m.entries.count() - 1 then m.tab++
+        if key = KeyCode.DOWN then catalogFocus("actions")
+        if key = KeyCode.OK then openHeaderTab()
+        if key = KeyCode.LEFT or key = KeyCode.RIGHT then paintControls()
+        return inArray([KeyCode.LEFT, KeyCode.RIGHT, KeyCode.DOWN, KeyCode.OK], key)
+    end if
+    if not m.actions.hasFocus() and not m.tools.hasFocus() then return false
+    if key = KeyCode.UP
+        m.tab = m.activeTab
+        catalogFocus("bar")
+    else if key = KeyCode.DOWN or key = KeyCode.BACK
+        catalogFocus(m.total > 0 ? "grid" : "bar")
+    else if key = KeyCode.LEFT or key = KeyCode.RIGHT
+        minimum = m.total > 0 ? 0 : 2
+        if key = KeyCode.LEFT and m.action > minimum then m.action--
+        if key = KeyCode.RIGHT and m.action < m.buttons.count() + 1 then m.action++
+        paintCatalog()
+    else if key = KeyCode.OK
+        if m.action >= 2
+            openCatalogMenu()
+        else if m.action = 0
+            item = getItemFocused()
+            if cardHasData(item) then m.top.quickPlayNode = item
+        else
+            item = getItemFocused()
+            if cardHasData(item)
+                m.top.selectedItem = item
+                m.top.selectedItem = invalid
+            end if
+        end if
+    else
+        return false
+    end if
+    return true
+end function

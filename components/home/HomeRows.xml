@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<component name="HomeRows" extends="RowList">
+  <interface>
+    <field id="libraries" type="array" />
+    <field id="updated" type="boolean" alwaysNotify="true" />
+    <field id="updating" type="boolean" />
+    <field id="selectedItem" type="node" alwaysNotify="true" />
+    <field id="quickPlayNode" type="node" />
+    <function name="updateHomeRows" />
+    <function name="isFocusOnFavoriteRow" />
+    <function name="reloadFavorites" />
+    <function name="loadLibraries" />
+  </interface>
+</component>

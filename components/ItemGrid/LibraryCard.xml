@@ -1,0 +1,15 @@
+<component name="LibraryCard" extends="Group">
+  <children>
+    <Rectangle width="416" height="234" color="0x302B29FF" />
+    <Poster id="art" width="416" height="234" loadWidth="416" loadHeight="234" loadDisplayMode="scaleToZoom" />
+    <Rectangle id="progress" translation="[0,226]" height="8" color="0xFF951FFF" />
+    <Rectangle id="badge" translation="[346,8]" width="62" height="46" color="0xFF951FFF">
+      <Label id="count" width="62" height="46" color="0x15110EFF" horizAlign="center" vertAlign="center" font="font:SmallBoldSystemFont" />
+    </Rectangle>
+    <Label id="caption" translation="[4,238]" width="408" height="36" font="font:SmallBoldSystemFont" />
+    <Label id="year" translation="[4,274]" width="408" height="30" color="0xCCCCCCFF" font="font:SmallSystemFont" />
+  </children>
+  <interface>
+    <field id="itemContent" type="node" onChange="renderCard" />
+  </interface>
+</component>

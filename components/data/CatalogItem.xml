@@ -1,0 +1,16 @@
+<component name="CatalogItem" extends="ContentNode">
+  <interface>
+    <field id="type" type="string" />
+    <field id="parentFolder" type="string" />
+    <field id="json" type="assocarray" />
+    <field id="cardBadge" type="string" />
+    <field id="cardProgress" type="integer" />
+    <field id="cardYear" type="string" />
+    <field id="cardImage" type="string" />
+    <field id="cardSummary" type="string" />
+    <field id="watched" type="boolean" />
+    <field id="favorite" type="boolean" />
+    <field id="startingPoint" type="longinteger" value="0" />
+    <field id="selectedAudioStreamIndex" type="integer" value="0" />
+  </interface>
+</component>

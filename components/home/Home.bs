@@ -1,0 +1,441 @@
+import "pkg:/source/utils/dashboard.bs"
+import "pkg:/source/api/baserequest.bs"
+import "pkg:/source/api/Image.bs"
+import "pkg:/source/enums/ColorPalette.bs"
+import "pkg:/source/enums/ItemType.bs"
+import "pkg:/source/enums/KeyCode.bs"
+import "pkg:/source/enums/TaskControl.bs"
+import "pkg:/source/utils/config.bs"
+import "pkg:/source/utils/deviceCapabilities.bs"
+import "pkg:/source/utils/misc.bs"
+
+sub init()
+    m.isFirstRun = true
+    m.top.overhangTitle = ""
+    m.top.optionsAvailable = false
+    m.postTask = createObject("roSGNode", "PostTask")
+
+    m.favoritesOptionText = tr("Add To Favorites")
+
+    m.loadItemsTask1 = createObject("roSGNode", "LoadItemsTask")
+    m.loadItemsTask1.observeField("content", "onMyListLoaded")
+    m.loadItemsTask1.itemsToLoad = "isInMyList"
+
+    m.loadMetaDataTask = CreateObject("roSGNode", "LoadItemsTask")
+    m.loadMetaDataTask.itemsToLoad = "metaData"
+    m.loadMetaDataTask.observeField("content", "onMetaDataLoaded")
+
+    m.homeRows = m.top.findNode("homeRows")
+    m.homeRows.focusBitmapBlendColor = chainLookupReturn(m.global.session, "user.settings.colorCursor", ColorPalette.HIGHLIGHT)
+
+    initDashboard()
+end sub
+
+sub initDashboard()
+    m.showing = false
+    initHeader(m.top.findNode("header"))
+    m.positions = {}
+    m.zone = "rows"
+    m.homeRows.observeField("libraries", "buildBar")
+    m.homeRows.observeField("updated", "rowsUpdated")
+    m.homeRows.observeField("rowItemFocused", "cardChanged")
+end sub
+
+sub buildBar()
+    buildHeader(m.homeRows.libraries, "")
+    if m.showing and m.homeRows.libraries.count() = 0 then focusZone("bar")
+end sub
+
+sub focusZone(zone as string)
+    m.zone = zone
+    target = m.homeRows
+    if zone = "bar" then target = m.bar
+    if zone = "actions" then target = m.actions
+    target.setFocus(true)
+    m.top.lastFocus = target
+    paintControls()
+end sub
+
+sub rowsUpdated()
+    if not m.showing then return
+    ' Ignore native cursor resets while HomeRows is swapping content.
+    m.presentedId = invalid
+    saved = m.current
+    if saved <> invalid
+        rows = m.homeRows.content
+        for i = 0 to rows.getChildCount() - 1
+            row = rows.getChild(i)
+            if row.title = saved.title and row.getChildCount() > 0
+                col = savedColumn(row, saved)
+                cursor = m.homeRows.rowItemFocused
+                if cursor = invalid or cursor.count() < 2 or cursor[0] <> i or cursor[1] <> col
+                    m.homeRows.jumpToRowItem = [i, col]
+                    return
+                end if
+                exit for
+            end if
+        end for
+    end if
+    cardChanged()
+end sub
+
+function savedColumn(row as object, saved as object) as integer
+    if saved.column < row.getChildCount() and row.getChild(saved.column).id = saved.id then return saved.column
+    for col = 0 to row.getChildCount() - 1
+        if row.getChild(col).id = saved.id then return col
+    end for
+    if saved.column >= row.getChildCount() then return row.getChildCount() - 1
+    return saved.column
+end function
+
+sub cardChanged()
+    if not m.showing or m.homeRows.updating then return
+    cursor = m.homeRows.rowItemFocused
+    if cursor = invalid or cursor.count() < 2 or cursor[0] < 0 or cursor[1] < 0 then return
+    row = m.homeRows.content.getChild(cursor[0])
+    if row = invalid then return
+    item = row.getChild(cursor[1])
+    if item = invalid then return
+    changed = m.current = invalid or m.current.title <> row.title
+    saved = m.positions[row.title]
+    m.current = {title: row.title, column: cursor[1], id: item.id}
+    if changed and saved <> invalid
+        col = savedColumn(row, saved)
+        if col <> cursor[1]
+            m.homeRows.jumpToRowItem = [cursor[0], col]
+            return
+        end if
+    end if
+    m.positions[row.title] = m.current
+    compact = cursor[0] > 0
+    if compact <> m.compact
+        m.compact = compact
+        m.gradient.visible = not compact
+        m.backdrop.blendColor = compact ? "0x413D39FF" : "0xFFFFFFFF"
+        if compact
+            m.fade.control = "stop"
+            m.backdrop.opacity = 1
+        end if
+        m.hero.visible = not compact and m.feature <> invalid
+        m.homeRows.translation = compact ? [96, 230] : [96, 735]
+    end if
+    m.settle.control = "stop"
+    if compact or m.presentedId = invalid then m.settle.control = "start"
+end sub
+
+function featureCandidate(item as dynamic) as boolean
+    if item = invalid or not isValidAndNotEmpty(item.id) or not isValidAndNotEmpty(item.type) then return false
+    return inArray([ItemType.MOVIE, ItemType.EPISODE, ItemType.SERIES, ItemType.SEASON, ItemType.VIDEO, ItemType.RECORDING], item.type)
+end function
+
+sub showFeature()
+    if not m.showing or m.homeRows.updating then return
+    rows = m.homeRows.content
+    cursor = m.homeRows.rowItemFocused
+    if cursor = invalid or cursor.count() < 2 or cursor[0] < 0 or cursor[1] < 0 then return
+    row = rows.getChild(cursor[0])
+    if row = invalid then return
+    item = row.getChild(cursor[1])
+    if not featureCandidate(item)
+        if m.feature <> invalid
+            item = m.feature
+            ' Keep the same title when navigating back up, with fresh playback data.
+            if m.featureRow <> invalid
+                for i = 0 to rows.getChildCount() - 1
+                    sourceRow = rows.getChild(i)
+                    if sourceRow.title = m.featureRow and sourceRow.getChildCount() > 0
+                        col = savedColumn(sourceRow, {column: 0, id: item.id})
+                        if sourceRow.getChild(col).id = item.id then item = sourceRow.getChild(col)
+                        exit for
+                    end if
+                end for
+            end if
+        else
+            for i = 0 to rows.getChildCount() - 1
+                item = rows.getChild(i).getChild(0)
+                if featureCandidate(item)
+                    m.featureRow = rows.getChild(i).title
+                    exit for
+                end if
+            end for
+            if not featureCandidate(item) then return
+        end if
+    else
+        m.featureRow = row.title
+    end if
+    if m.presentedId = item.id then return
+    data = item.json
+    if data = invalid then return
+    m.presentedId = item.id
+    m.feature = item
+    url = FirstItemImageURL(data, [ImageType.BACKDROP, ImageType.THUMB, ImageType.PRIMARY], {maxWidth: 1280, maxHeight: 720, format: "Jpg", quality: 82})
+    if m.backdrop.uri <> url
+        m.fade.control = "stop"
+        m.backdrop.opacity = 1
+        m.backdrop.uri = url
+    end if
+    logo = ItemImageURL(data, ImageType.LOGO, {maxWidth: 480, maxHeight: 184})
+    if m.logo.uri <> logo then m.logo.uri = logo
+    m.headline.text = data.SeriesName ?? item.name
+    logoLoaded()
+    m.facts.text = featureFacts(data)
+    m.summary.text = item.homeSummary ?? ""
+    m.playLabel.text = chainLookupReturn(data, "UserData.PlaybackPositionTicks", 0) > 0 ? "Continuar" : "Reproducir"
+    m.hero.visible = not m.compact
+end sub
+
+sub refresh()
+    m.homeRows.focusBitmapBlendColor = chainLookupReturn(m.global.session, "user.settings.colorCursor", ColorPalette.HIGHLIGHT)
+    m.homeRows.callFunc("updateHomeRows")
+end sub
+
+sub loadLibraries()
+    m.homeRows.callFunc("loadLibraries")
+end sub
+
+' JFScreen hook called when the screen is displayed by the screen manager
+sub OnScreenShown()
+    m.homeRows.rowLabelColor = chainLookupReturn(m.global.session, "user.settings.colorHomeRowHeaders", ColorPalette.WHITE)
+
+    m.showing = true
+    m.top.getScene().findNode("overhang").visible = false
+    updateClock()
+    m.minute.control = "start"
+    focusZone(m.zone)
+    rowsUpdated()
+
+    if not m.isFirstRun
+        if m.homeRows.callFunc("isFocusOnFavoriteRow")
+            m.homeRows.focusBitmapBlendColor = chainLookupReturn(m.global.session, "user.settings.colorCursor", ColorPalette.HIGHLIGHT)
+            m.homeRows.callFunc("reloadFavorites")
+        else
+            refresh()
+        end if
+    end if
+
+    ' post the device profile the first time this screen is loaded
+    if m.isFirstRun
+        m.isFirstRun = false
+        m.postTask.arrayData = getDeviceCapabilities()
+        m.postTask.apiUrl = "/Sessions/Capabilities/Full"
+        m.postTask.control = "RUN"
+        m.postTask.observeField("responseCode", "postFinished")
+    end if
+end sub
+
+' JFScreen hook called when the screen is hidden by the screen manager
+sub OnScreenHidden()
+    m.showing = false
+    m.minute.control = "stop"
+    m.settle.control = "stop"
+    m.fade.control = "stop"
+    m.backdrop.opacity = 1
+    m.top.getScene().findNode("overhang").visible = true
+end sub
+
+' Triggered by m.postTask after completing a post.
+' Empty the task data when finished.
+sub postFinished()
+    m.postTask.unobserveField("responseCode")
+    m.postTask.callFunc("empty")
+end sub
+
+sub onMyListLoaded()
+    isInMyListData = m.loadItemsTask1.content
+    m.loadItemsTask1.content = []
+
+    if not isValidAndNotEmpty(isInMyListData) then return
+
+    focusedItem = m.homeRows.content.getChild(m.homeRows.rowItemFocused[0]).getChild(m.homeRows.rowItemFocused[1])
+    if not isValid(focusedItem) then return
+
+    dialogData = []
+    paramData = {
+        id: focusedItem.LookupCI("id")
+    }
+
+    if isInMyListData[0]
+        dialogData.push(tr("Remove From My List"))
+    else
+        if inArray([ItemType.EPISODE, ItemType.MOVIE, ItemType.SEASON, ItemType.SERIES, ItemType.VIDEO, ItemType.MUSICVIDEO, ItemType.RECORDING, ItemType.BOXSET], focusedItem.LookupCI("type"))
+            dialogData.push(tr("Add To My List"))
+        end if
+    end if
+
+    if not inArray([ItemType.RADIOSTATION], focusedItem.LookupCI("type"))
+        dialogData.push(m.favoritesOptionText)
+    end if
+
+    if not inArray([ItemType.COLLECTIONFOLDER, ItemType.RADIOSTATION, ItemType.CHANNEL, ItemType.FOLDER, ItemType.PLAYLIST, ItemType.PROGRAM, ItemType.TVCHANNEL, ItemType.USERVIEW], focusedItem.LookupCI("type"))
+        dialogData.push(tr("Add To Playlist"))
+    end if
+
+    if inArray([ItemType.EPISODE, ItemType.MOVIE, ItemType.SEASON, ItemType.SERIES, ItemType.VIDEO, ItemType.MUSICVIDEO, ItemType.RECORDING, ItemType.BOXSET, ItemType.AUDIOBOOK, ItemType.BOOK], focusedItem.LookupCI("type"))
+        showBothOptions = false
+        if isChainValid(focusedItem, "PlayedPercentage")
+            if focusedItem.PlayedPercentage > 0
+                showBothOptions = true
+            end if
+        end if
+
+        if showBothOptions
+            dialogData.push(tr("Mark As Unplayed"))
+            dialogData.push(tr("Mark As Played"))
+        else
+            if isChainValid(focusedItem, "isWatched")
+                if focusedItem.isWatched
+                    dialogData.push(tr("Mark As Unplayed"))
+                else
+                    dialogData.push(tr("Mark As Played"))
+                end if
+            end if
+        end if
+    end if
+
+    if inArray([ItemType.EPISODE, ItemType.SEASON], focusedItem.LookupCI("type"))
+        dialogData.push(tr("Go To Series"))
+        dialogData.push(tr("Go To Season"))
+        paramData.SeasonId = focusedItem.json.LookupCI("SeasonId")
+        paramData.SeriesId = focusedItem.json.LookupCI("SeriesId")
+    end if
+
+    if inArray([ItemType.MUSICALBUM], focusedItem.LookupCI("type"))
+        dialogData.push(tr("Play Instant Mix"))
+        dialogData.push(tr("Go To Artist"))
+
+        genreData = focusedItem.json.LookupCI("Genre")
+        if isValidAndNotEmpty(genreData)
+            if isValidAndNotEmpty(genreData[0])
+                if isValidAndNotEmpty(genreData[0].Name)
+                    dialogData.push(tr("Go To Genre") + `: ${genreData[0].LookupCI("Name")}`)
+                    paramData.GenreName = genreData[0].LookupCI("Name")
+                    paramData.GenreId = genreData[0].LookupCI("Id")
+                    paramData.LibraryId = chainLookup(focusedItem, "json.LibraryId")
+                end if
+            end if
+        end if
+
+        paramData.ArtistId = focusedItem.json.LookupCI("AlbumArtistId")
+        paramData.ArtistName = focusedItem.json.LookupCI("albumartist")
+        paramData.AlbumId = focusedItem.LookupCI("id")
+    end if
+
+    m.global.sceneManager.callFunc("optionDialog", "libraryitem", focusedItem.LookupCI("title") ?? tr("Options"), [], dialogData, paramData)
+end sub
+
+' Special handling for key presses on the home screen.
+function onKeyEvent(key as string, press as boolean) as boolean
+    if not press then return false
+
+    if m.bar.hasFocus()
+        if m.entries = invalid then return false
+        if key = KeyCode.LEFT or key = KeyCode.RIGHT
+            if key = KeyCode.LEFT and m.tab > 0 then m.tab--
+            if key = KeyCode.RIGHT and m.tab < m.entries.count() - 1 then m.tab++
+            paintControls()
+            return true
+        end if
+        if key = KeyCode.OK
+            entry = m.entries[m.tab]
+            if entry.kind = "profile"
+                panel = m.top.findNode("options")
+                panel.visible = true
+                panel.findNode("panelList").setFocus(true)
+            else if entry.kind = "library"
+                m.homeRows.selectedItem = entry.library
+                m.homeRows.selectedItem = invalid
+            else if entry.kind <> "home"
+                m.top.getScene().jumpTo = {selectionType: entry.kind}
+            else
+                focusZone(m.hero.visible ? "actions" : "rows")
+            end if
+            return true
+        end if
+        if key = KeyCode.DOWN
+            if m.current <> invalid then focusZone(m.hero.visible ? "actions" : "rows")
+            return true
+        end if
+        return false
+    end if
+
+    if m.actions.hasFocus()
+        if key = KeyCode.UP or key = KeyCode.DOWN
+            focusZone(key = KeyCode.UP ? "bar" : "rows")
+            return true
+        end if
+        if key = KeyCode.LEFT or key = KeyCode.RIGHT
+            m.action = key = KeyCode.RIGHT ? 1 : 0
+            paintControls()
+            return true
+        end if
+        if key = KeyCode.OK or key = KeyCode.PLAY
+            if key = KeyCode.PLAY or m.action = 0
+                m.homeRows.quickPlayNode = m.feature
+            else
+                m.homeRows.selectedItem = m.feature
+                m.homeRows.selectedItem = invalid
+            end if
+            return true
+        end if
+        return false
+    end if
+    if not m.homeRows.hasFocus() then return false
+
+    ' If the user hit back and is not on the first item of the row,
+    ' assume they want to go to the first item of the row.
+    ' Otherwise, they are exiting the app.
+    if isStringEqual(key, KeyCode.BACK)
+        rowItemFocused = chainLookupReturn(m.homeRows, "rowItemFocused", [0, 0])
+        if isNumber(rowItemFocused[1])
+            if rowItemFocused[1] > 0
+                m.homeRows.jumpToRowItem = [rowItemFocused[0], 0]
+                return true
+            end if
+        end if
+    end if
+
+    if isStringEqual(key, KeyCode.OPTIONS)
+        if m.homeRows.hasFocus() and m.current <> invalid
+            focusedItem = m.homeRows.content.getChild(m.homeRows.rowItemFocused[0]).getChild(m.homeRows.rowItemFocused[1])
+            if not isValidAndNotEmpty(focusedItem) then return false
+            if chainLookupReturn(focusedItem, "json.FavoriteViewAll", false) then return true
+
+            ' Skip loading playlists and mylist data for radio stations
+            if inArray([ItemType.RADIOSTATION], focusedItem.LookupCI("type"))
+                itemID = focusedItem.LookupCI("id")
+                if isStringEqual(itemID, "createstation")
+                    return false
+                end if
+
+                paramData = {
+                    id: itemID
+                }
+                m.global.sceneManager.callFunc("optionDialog", "libraryitem", focusedItem.LookupCI("title") ?? tr("Options"), [], [tr("Delete Radio Station")], paramData)
+                return true
+            end if
+
+
+            m.loadMetaDataTask.itemId = focusedItem.LookupCI("id")
+            m.loadMetaDataTask.control = TaskControl.RUN
+            return true
+        end if
+    end if
+
+    if key = KeyCode.UP and (m.current = invalid or m.homeRows.rowItemFocused[0] <= 0)
+        focusZone(m.hero.visible ? "actions" : "bar")
+        return true
+    end if
+
+    return false
+end function
+
+sub onMetaDataLoaded()
+    data = m.loadMetaDataTask.content[0]
+
+    m.favoritesOptionText = chainLookupReturn(data, "json.UserData.IsFavorite", false) ? tr("Remove From Favorites") : tr("Add To Favorites")
+
+    focusedItem = m.homeRows.content.getChild(m.homeRows.rowItemFocused[0]).getChild(m.homeRows.rowItemFocused[1])
+
+    m.loadItemsTask1.itemId = focusedItem.LookupCI("id")
+    m.loadItemsTask1.control = TaskControl.RUN
+end sub
