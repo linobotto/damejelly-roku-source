@@ -41,12 +41,6 @@ sub init()
     m.submit.focusBackground = "#F2600C"
     m.submit.focusColor = ColorPalette.DARKGREY
 
-    m.quickConnect = m.top.findNode("quickConnect")
-    m.quickConnect.background = ColorPalette.HIGHLIGHT
-    m.quickConnect.color = ColorPalette.DARKGREY
-    m.quickConnect.focusBackground = "#F2600C"
-    m.quickConnect.focusColor = ColorPalette.DARKGREY
-
     m.errorContainer = m.top.findNode("errorContainer")
     m.errorContainer.color = "#CC0000"
 
@@ -110,6 +104,53 @@ sub onUserChange()
     end if
 end sub
 
+' Shows Roku's sign-in screen, which offers to share the account email.
+' The result only prefills the username field: it is never stored, logged or sent from here.
+sub requestRokuEmail()
+    m.channelStore = CreateObject("roSGNode", "ChannelStore")
+    if not isValid(m.channelStore) then return
+
+    info = CreateObject("roSGNode", "ContentNode")
+    info.addFields({ context: "signin" })
+
+    m.channelStore.requestedUserDataInfo = info
+    m.channelStore.requestedUserData = "email"
+    m.channelStore.observeField("userData", "onRokuUserData")
+    m.channelStore.command = "getUserData"
+end sub
+
+' userData is invalid when the user declines to share the email
+sub onRokuUserData()
+    userData = m.channelStore.userData
+    m.channelStore.unobserveField("userData")
+    ' Release the node so the email isn't kept in memory
+    m.channelStore = invalid
+
+    if isValid(userData) and isValidAndNotEmpty(userData.email)
+        usernameField = m.config.content.getChild(0)
+
+        ' Never replace something the user has already typed
+        if isStringEqual(usernameField.value, string.EMPTY)
+            usernameField.value = userData.email
+            m.config.jumpToItem = 1
+        end if
+    end if
+
+    restoreFormFocus()
+end sub
+
+' Returns focus to the form if Roku's screen took it away
+sub restoreFormFocus()
+    if m.top.isInFocusChain() and not m.top.hasFocus() then return
+    if isValid(m.top.getScene().dialog) then return
+
+    activeScene = m.global.sceneManager.callFunc("getActiveScene")
+    if not isValid(activeScene) or not activeScene.isSameNode(m.top) then return
+
+    m.config.setFocus(true)
+    m.top.lastFocus = m.config
+end sub
+
 function onKeyEvent(key as string, press as boolean) as boolean
     ' Returns true if user navigates to a new focusable element
     if not press then return false
@@ -152,15 +193,6 @@ function onKeyEvent(key as string, press as boolean) as boolean
         return true
     end if
 
-    if key = KeyCode.UP and m.quickConnect.hasFocus()
-        m.quickConnect.focus = false
-
-        saveCredentials.setFocus(true)
-        group = m.global.sceneManager.callFunc("getActiveScene")
-        group.lastFocus = saveCredentials
-        return true
-    end if
-
     if key = KeyCode.UP and saveCredentials.isInFocusChain()
         list.setFocus(true)
         group = m.global.sceneManager.callFunc("getActiveScene")
@@ -168,33 +200,7 @@ function onKeyEvent(key as string, press as boolean) as boolean
         return true
     end if
 
-    if key = KeyCode.RIGHT and m.submit.hasFocus()
-        m.submit.focus = false
-
-        m.quickConnect.setFocus(true)
-        m.quickConnect.focus = true
-
-        group = m.global.sceneManager.callFunc("getActiveScene")
-        group.lastFocus = m.quickConnect
-        return true
-    end if
-
-    if key = KeyCode.LEFT and m.quickConnect.hasFocus()
-        m.quickConnect.focus = false
-
-        m.submit.setFocus(true)
-        m.submit.focus = true
-
-        group = m.global.sceneManager.callFunc("getActiveScene")
-        group.lastFocus = m.submit
-        return true
-    end if
-
     if key = KeyCode.OK
-        if m.quickConnect.hasFocus()
-            m.quickConnect.selected = not m.quickConnect.selected
-            return true
-        end if
         if m.submit.hasFocus()
             m.submit.selected = not m.submit.selected
             return true

@@ -1617,6 +1617,25 @@ sub onRoDeviceInfoEvent(msg)
     end if
 end sub
 
+' Logs app memory warnings. Some functions are missing on older Roku OS versions.
+sub onAppMemoryEvent(msg, monitor as object)
+    print "Memory warning: memoryUsagePercent = "; msg.GetInfo().memoryUsagePercent
+
+    if not isValid(monitor) then return
+
+    if isValid(FindMemberFunction(monitor, "GetMemoryLimitPercent"))
+        print "GetMemoryLimitPercent = "; monitor.GetMemoryLimitPercent()
+    end if
+
+    if isValid(FindMemberFunction(monitor, "GetChannelAvailableMemory"))
+        print "GetChannelAvailableMemory (KB) = "; monitor.GetChannelAvailableMemory()
+    end if
+
+    if isValid(FindMemberFunction(monitor, "GetChannelMemoryLimit"))
+        print "GetChannelMemoryLimit = "; monitor.GetChannelMemoryLimit()
+    end if
+end sub
+
 sub onReturnDataEvent(msg)
     ' User has chosen an option in a radio dialog
     popupNode = msg.getData()

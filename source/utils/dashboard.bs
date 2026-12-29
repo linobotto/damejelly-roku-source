@@ -123,8 +123,14 @@ function featureFacts(data as object) as string
     if data.RunTimeTicks <> invalid and data.RunTimeTicks > 0
         parts.push(int(data.RunTimeTicks / 600000000).toStr() + " min")
     end if
-    if data.CommunityRating <> invalid then parts.push("★ " + data.CommunityRating.toStr())
+    if data.CommunityRating <> invalid then parts.push("★ " + ratingText(data.CommunityRating))
     return parts.join("  ·  ")
+end function
+
+' Formats a rating with exactly one decimal (7.011 -> 7.0)
+function ratingText(rating as dynamic) as string
+    tenths = int(rating * 10 + 0.5)
+    return int(tenths / 10).toStr() + "." + (tenths mod 10).toStr()
 end function
 
 sub logoLoaded()

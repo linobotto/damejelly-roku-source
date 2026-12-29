@@ -47,6 +47,9 @@ sub Main (args as dynamic) as void
         audioMiniPlayer.callFunc("setup")
     end if
 
+    ' Listen for app memory warnings. Must stay in scope for as long as the main loop runs.
+    memoryMonitor = createMemoryMonitor()
+
     app_start:
     ' First thing to do is validate the ability to use the API
     if not LoginFlow() then return
@@ -97,7 +100,9 @@ sub Main (args as dynamic) as void
     device.setMessagePort(m.port)
     device.EnableScreensaverExitedEvent(true)
     device.EnableAudioGuideChangedEvent(true)
-    device.EnableLowGeneralMemoryEvent(true)
+    if isValid(FindMemberFunction(device, "EnableLowGeneralMemoryEvent"))
+        device.EnableLowGeneralMemoryEvent(true)
+    end if
     device.EnableCodecCapChangedEvent(true)
 
     ' Check if we were sent content to play with the startup command (Deep Link)
@@ -201,6 +206,8 @@ sub Main (args as dynamic) as void
             onStateEvent(msg)
         else if type(msg) = "roDeviceInfoEvent"
             onRoDeviceInfoEvent(msg)
+        else if type(msg) = "roAppMemoryNotificationEvent"
+            onAppMemoryEvent(msg, memoryMonitor)
         else if type(msg) = "roInputEvent"
             if msg.IsInput()
                 info = msg.GetInfo()
@@ -216,6 +223,17 @@ sub Main (args as dynamic) as void
         end if
     end while
 end sub
+
+' Subscribes to app memory warnings. Returns invalid if this Roku doesn't support them.
+function createMemoryMonitor() as object
+    monitor = CreateObject("roAppMemoryMonitor")
+    if not isValid(monitor) then return invalid
+    if not isValid(FindMemberFunction(monitor, "EnableMemoryWarningEvent")) then return invalid
+
+    monitor.setMessagePort(m.port)
+    monitor.EnableMemoryWarningEvent(true)
+    return monitor
+end function
 
 sub downloadFallbackFont()
     configEncoding = api.system.GetConfigurationByName("encoding")

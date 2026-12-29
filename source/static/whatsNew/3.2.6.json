@@ -1,0 +1,14 @@
+[
+  {
+    "description": "Offer to fill in the username with your Roku account email when signing in manually",
+    "author": "linobotto"
+  },
+  {
+    "description": "Remove Quick Connect from the sign in screen",
+    "author": "linobotto"
+  },
+  {
+    "description": "Show ratings with one decimal in the home screen highlight",
+    "author": "linobotto"
+  }
+]
